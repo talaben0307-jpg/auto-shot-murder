@@ -1,0 +1,150 @@
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+local LocalPlayer = Players.LocalPlayer
+
+-- Cấu hình phím tắt (Keybind) là phím 'E'
+local TargetKey = Enum.KeyCode.E
+
+-- Xóa nút cũ nếu chạy lại
+if CoreGui:FindFirstChild("MM2_SheriffDirect") then
+    CoreGui.MM2_SheriffDirect:Destroy()
+end
+
+-- Tạo giao diện nút bấm nổi
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "MM2_SheriffDirect"
+ScreenGui.Parent = CoreGui
+ScreenGui.ResetOnSpawn = false
+
+local ToggleButton = Instance.new("TextButton")
+ToggleButton.Parent = ScreenGui
+ToggleButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+ToggleButton.Position = UDim2.new(0, 50, 0, 150)
+ToggleButton.Size = UDim2.new(0, 160, 0, 45)
+ToggleButton.Font = Enum.Font.GothamBold
+ToggleButton.Text = "🔫 Shoot Path [OFF]"
+ToggleButton.TextColor3 = Color3.fromRGB(255, 50, 50)
+ToggleButton.TextSize = 13
+ToggleButton.Draggable = true
+
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(0, 8)
+UICorner.Parent = ToggleButton
+
+local ShootEnabled = false
+
+-- Hàm kiểm tra vật cản giữa người chơi và mục tiêu
+local function hasLineOfSight(targetPart)
+    local character = LocalPlayer.Character
+    if not character or not character:FindFirstChild("Head") then return false end
+    
+    local origin = character.Head.Position
+    local direction = (targetPart.Position - origin).Unit
+    local distance = (targetPart.Position - origin).Magnitude
+    
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterType = RaycastType.Exclude
+    raycastParams.FilterDescendantsInstances = {character, Workspace.CurrentCamera}
+    
+    local raycastResult = Workspace:Raycast(origin, direction * distance, raycastParams)
+    
+    if not raycastResult or raycastResult.Instance:IsDescendantOf(targetPart.Parent) then
+        return true
+    end
+    return false
+end
+
+-- Hàm tìm Murderer trong server
+local function getMurderer()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local char = p.Character
+            local backpack = p:FindFirstChildOfClass("Backpack")
+            local isMurd = false
+            
+            local function checkItem(item)
+                if item:IsA("Tool") and (item.Name:lower():find("knife") or item.Name == "Knife") then
+                    isMurd = true
+                end
+            end
+            
+            for _, item in ipairs(char:GetChildren()) do checkItem(item) end
+            if backpack then
+                for _, item in ipairs(backpack:GetChildren()) do checkItem(item) end
+            end
+            
+            if isMurd then
+                return p
+            end
+        end
+    end
+    return nil
+end
+
+-- Hàm thực hiện bắn theo đường đạn mà không khóa góc nhìn camera
+local function fireDirect()
+    local character = LocalPlayer.Character
+    if not character then return end
+    
+    -- Kiểm tra xem đang cầm súng không, nếu chưa thì tự rút ra từ balo
+    local currentTool = character:FindFirstChildOfClass("Tool")
+    local hasGun = currentTool and (currentTool.Name:lower():find("gun") or currentTool.Name:lower():find("revolver") or currentTool.Name == "Gun")
+    
+    if not hasGun then
+        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+        if backpack then
+            for _, item in ipairs(backpack:GetChildren()) do
+                if item.Name:lower():find("gun") or item.Name:lower():find("revolver") or item.Name == "Gun" then
+                    local humanoid = character:FindFirstChildOfClass("Humanoid")
+                    if humanoid then
+                        humanoid:EquipTool(item)
+                        task.wait(0.15)
+                        currentTool = character:FindFirstChildOfClass("Tool")
+                    end
+                end
+            end
+        end
+    end
+    
+    -- Tìm Murderer và kích hoạt bắn theo đường thẳng nếu không có vật cản
+    local murd = getMurderer()
+    if murd and murd.Character and murd.Character:FindFirstChild("HumanoidRootPart") then
+        local targetPart = murd.Character.HumanoidRootPart
+        
+        if hasLineOfSight(targetPart) then
+            -- Kích hoạt công cụ súng trực tiếp (tạo đường đạn bay tới mục tiêu) mà giữ nguyên góc nhìn
+            if currentTool then
+                currentTool:Activate()
+            end
+            
+            -- Mô phỏng click chuột để chắc chắn đạn bay đi
+            VirtualUser:Button1Down(Vector2.new(0,0))
+            task.wait(0.05)
+            VirtualUser:Button1Up(Vector2.new(0,0))
+        end
+    end
+end
+
+-- Bật / Tắt qua nút bấm nổi
+ToggleButton.MouseButton1Click:Connect(function()
+    ShootEnabled = not ShootEnabled
+    if ShootEnabled then
+        ToggleButton.Text = "🔫 auto shot by phong [ON]"
+        ToggleButton.TextColor3 = Color3.fromRGB(50, 255, 50)
+    else
+        ToggleButton.Text = "🔫 auto shot by phong [OFF]"
+        ToggleButton.TextColor3 = Color3.fromRGB(255, 50, 50)
+    end
+end)
+
+-- Bấm phím 'E' hoặc bấm nút để kích hoạt bắn theo đường đạn
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if not gameProcessed and input.KeyCode == TargetKey then
+        if ShootEnabled then
+            fireDirect()
+        end
+    end
+end)
