@@ -2,36 +2,129 @@ local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
 
--- Xóa nút cũ nếu đã tồn tại
-if CoreGui:FindFirstChild("MM2_TrueSilentGUI") then
-    CoreGui.MM2_TrueSilentGUI:Destroy()
+-- Xóa UI cũ nếu có
+if CoreGui:FindFirstChild("MM2_CursorAimbot") then
+    CoreGui.MM2_CursorAimbot:Destroy()
 end
 
--- Tạo nút bấm trên màn hình cho Mobile
+-- Tạo giao diện nút bấm
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "Shot"
+ScreenGui.Name = "MM2_autoshotpc"
 ScreenGui.Parent = CoreGui
 ScreenGui.ResetOnSpawn = false
 
-local ActionButton = Instance.new("TextButton")
-ActionButton.Parent = ScreenGui
-ActionButton.BackgroundColor3 = Color3.fromRGB(50, 30, 60)
-ActionButton.Position = UDim2.new(0, 50, 0, 150)
-ActionButton.Size = UDim2.new(0, 180, 0, 45)
-ActionButton.Font = Enum.Font.GothamBold
-ActionButton.Text = "🔮 True Silent Aim"
-ActionButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-ActionButton.TextSize = 14
-ActionButton.Draggable = true
+local ToggleButton = Instance.new("TextButton")
+ToggleButton.Parent = ScreenGui
+ToggleButton.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+ToggleButton.Position = UDim2.new(0, 50, 0, 150)
+ToggleButton.Size = UDim2.new(0, 210, 0, 45)
+ToggleButton.Font = Enum.Font.GothamBold
+ToggleButton.Text = "🎯 Auto shot: OFF"
+ToggleButton.TextColor3 = Color3.fromRGB(255, 100, 100)
+ToggleButton.TextSize = 14
+ToggleButton.Draggable = true
 
 local UICorner = Instance.new("UICorner")
 UICorner.CornerRadius = UDim.new(0, 8)
-UICorner.Parent = ActionButton
+UICorner.Parent = ToggleButton
 
--- Hàm tìm Murderer chính xác
+local isActive = false
+
+-- Hàm kiểm tra xem người chơi có đang cầm súng hoặc có súng trong balo không
+local function hasGunEquippedOrInInventory()
+    local character = LocalPlayer.Character
+    if not character then return false, nil end
+    
+    -- Kiểm tra trên tay
+    local currentTool = character:FindFirstChildOfClass("Tool")
+    if currentTool then
+        local name = currentTool.Name:lower()
+        if name:find("gun") or name:find("revolver") or name == "gun" then
+            return true, currentTool
+        end
+    end
+    
+    -- Kiểm tra trong balo
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    if backpack then
+        for _, item in ipairs(backpack:GetChildren()) do
+            if item:IsA("Tool") then
+                local name = item.Name:lower()
+                if name:find("gun") or name:find("revolver") or name == "gun" then
+                    return true, item
+                end
+            end
+        end
+    end
+    
+    return false, nil
+end
+
+-- Hàm bật/tắt tính năng
+local function toggleAim()
+    local hasGun, _ = hasGunEquippedOrInInventory()
+    if not hasGun then
+        ToggleButton.Text = "❌ KHÔNG TÌM THẤY SÚNG"
+        ToggleButton.TextColor3 = Color3.fromRGB(255, 50, 50)
+        isActive = false
+        task.wait(1.5)
+        -- Phục hồi lại trạng thái text sau khi báo lỗi
+        if isActive then
+            ToggleButton.Text = "🎯 Auto shot: ON"
+            ToggleButton.TextColor3 = Color3.fromRGB(100, 255, 100)
+        else
+            ToggleButton.Text = "🎯 Auto shot: OFF"
+            ToggleButton.TextColor3 = Color3.fromRGB(255, 100, 100)
+        end
+        return
+    end
+
+    isActive = not isActive
+    if isActive then
+        ToggleButton.Text = "🎯 Cursor Aim: ON"
+        ToggleButton.TextColor3 = Color3.fromRGB(100, 255, 100)
+    else
+        ToggleButton.Text = "🎯 Cursor Aim: OFF"
+        ToggleButton.TextColor3 = Color3.fromRGB(255, 100, 100)
+    end
+end
+
+ToggleButton.MouseButton1Click:Connect(toggleAim)
+
+-- Phím tắt E để bật/tắt
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if not gameProcessed and input.KeyCode == Enum.KeyCode.E then
+        toggleAim()
+    end
+end)
+
+-- Hàm kiểm tra vật cản (Wall Check)
+local function hasLineOfSight(targetPart)
+    local character = LocalPlayer.Character
+    if not character or not character:FindFirstChild("Head") then return false end
+    
+    local origin = character.Head.Position
+    local direction = (targetPart.Position - origin)
+    local distance = direction.Magnitude
+    
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterType = RaycastType.Exclude
+    raycastParams.FilterDescendantsInstances = {character, Camera}
+    raycastParams.IgnoreWater = true
+    
+    local raycastResult = Workspace:Raycast(origin, direction.Unit * distance, raycastParams)
+    
+    if not raycastResult or raycastResult.Instance:IsDescendantOf(targetPart.Parent) then
+        return true
+    end
+    return false
+end
+
+-- Hàm tìm Murderer trong server
 local function getMurderer()
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer and p.Character then
@@ -61,80 +154,52 @@ local function getMurderer()
     return nil
 end
 
--- Hàm thực hiện bắn ngầm qua RemoteEvent (Không hề đụng tới Camera)
-local function trueSilentShoot()
+-- Vòng lặp kiểm tra liên tục
+RunService.RenderStepped:Connect(function()
+    if not isActive then return end
+    
     local character = LocalPlayer.Character
-    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+    if not character then return end
     
-    local humanoid = character:FindFirstChildOfClass("Humanoid")
-    if not humanoid or humanoid.Health <= 0 then return end
-    
-    -- Tự động cầm súng nếu đang cất
-    local currentTool = character:FindFirstChildOfClass("Tool")
-    local hasGun = currentTool and (currentTool.Name:lower():find("gun") or currentTool.Name:lower():find("revolver") or currentTool.Name == "Gun")
-    
+    local hasGun, currentTool = hasGunEquippedOrInInventory()
     if not hasGun then
-        local backpack = LocalPlayer:FindFirstChild("Backpack")
-        if backpack then
-            for _, item in ipairs(backpack:GetChildren()) do
-                local name = item.Name:lower()
-                if name:find("gun") or name:find("revolver") or name == "gun" then
-                    humanoid:EquipTool(item)
-                    task.wait(0.1)
-                    currentTool = character:FindFirstChildOfClass("Tool")
-                    break
-                end
-            end
+        isActive = false
+        ToggleButton.Text = "❌ KHÔNG TÌM THẤY SÚNG"
+        ToggleButton.TextColor3 = Color3.fromRGB(255, 50, 50)
+        return
+    end
+    
+    -- Nếu chưa cầm trên tay mà có trong balo thì tự động rút ra
+    if currentTool and currentTool.Parent ~= character then
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            humanoid:EquipTool(currentTool)
+            task.wait(0.1)
+            currentTool = character:FindFirstChildOfClass("Tool")
         end
     end
     
-    currentTool = character:FindFirstChildOfClass("Tool")
-    if not currentTool then return end
-    
-    -- Tìm tọa độ Murderer
     local murd = getMurderer()
     if murd and murd.Character then
-        local targetPart = murd.Character:FindFirstChild("HumanoidRootPart") or murd.Character:FindFirstChild("Head")
+        local targetPart = murd.Character:FindFirstChild("Head") or murd.Character:FindFirstChild("HumanoidRootPart")
         
         if targetPart then
-            -- Tìm các Remote có thể dùng để gửi lệnh bắn của MM2 (thường nằm ở ReplicatedStorage)
-            local foundRemote = false
-            for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
-                if obj:IsA("RemoteEvent") then
-                    local name = obj.Name:lower()
-                    -- Các tên remote thông dụng trong MM2 cho việc bắn súng hoặc tương tác
-                    if name:find("shoot") or name:find("gun") or name:find("hit") or name:find("mainevent") then
-                        pcall(function()
-                            -- Gửi tọa độ thẳng đến mục tiêu qua mạng mà không cần đổi hướng nhìn camera
-                            obj:FireServer(targetPart.Position)
-                            foundRemote = true
-                        end)
+            local screenPoint, onScreen = Camera:WorldToScreenPoint(targetPart.Position)
+            
+            if onScreen then
+                local mousePos = UserInputService:GetMouseLocation()
+                local screenCenter = Vector2.new(screenPoint.X, screenPoint.Y)
+                local distanceToCursor = (mousePos - screenCenter).Magnitude
+                
+                -- Tâm màn hình cách mục tiêu dưới 45 pixels và không vướng tường
+                if distanceToCursor < 45 then
+                    if hasLineOfSight(targetPart) then
+                        if currentTool and currentTool.Parent == character then
+                            currentTool:Activate()
+                        end
                     end
                 end
             end
-            
-            -- Nếu game chặn gọi Remote trực tiếp kiểu này, ta dùng fallback kích hoạt tool bình thường nhưng gọi qua pcall ẩn
-            if not foundRemote then
-                pcall(function()
-                    currentTool:Activate()
-                end)
-            end
         end
-    else
-        pcall(function()
-            currentTool:Activate()
-        end)
-    end
-end
-
--- Gắn sự kiện nút bấm mobile
-ActionButton.MouseButton1Click:Connect(function()
-    trueSilentShoot()
-end)
-
--- Gắn sự kiện phím tắt PC (Phím E)
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if not gameProcessed and input.KeyCode == Enum.KeyCode.E then
-        trueSilentShoot()
     end
 end)
