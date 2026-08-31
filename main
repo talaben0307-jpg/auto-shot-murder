@@ -12,7 +12,7 @@ end
 
 -- Tạo nút bấm trên màn hình cho Mobile
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "MM2_TrueSilentGUI"
+ScreenGui.Name = "Shot"
 ScreenGui.Parent = CoreGui
 ScreenGui.ResetOnSpawn = false
 
